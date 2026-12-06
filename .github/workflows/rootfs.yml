@@ -378,12 +378,14 @@ jobs:
       # 缓存一层：命中时不再依赖上游实时可用；哈希校验在脚本内，缓存投毒拦不住。
       # restore-keys 允许脚本小改后复用未变包；key 随脚本哈希变化触发重下。
       - uses: actions/cache@v4
+        if: ${{ contains(needs.resolve.outputs.abi_list, 'x86_64') }}
         with:
           path: /tmp/fetch-proot-libs-x86_64
           key: proot-debs-x86_64-${{ hashFiles('app/scripts/fetch-proot-libs.sh') }}
           restore-keys: |
             proot-debs-x86_64-
       - name: Fetch proot native libs for x86_64
+        if: ${{ contains(needs.resolve.outputs.abi_list, 'x86_64') }}
         run: bash app/scripts/fetch-proot-libs.sh
       - name: Prepare signing key
         # 只要签名密钥齐备就必须落盘：apk 作业是按 signing_ready 决定要不要打 release 包的，
