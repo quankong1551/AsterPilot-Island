@@ -640,6 +640,41 @@ class AzurPilotRepository(
     }
 
     /**
+     * 保存草稿后单独播放一条岛屿路线，保存未确认或目标已切换时不启动播放。
+     *
+     * Saves the draft before playing one island route; skips playback if the save is unconfirmed or
+     * the target has changed.
+     */
+    suspend fun playIslandWalk(instance: String, source: String, route: String, draft: String): Result<Unit> {
+        if (!_schedulerBusy.compareAndSet(false, true)) return Result.failure(IllegalStateException())
+        val path = "IslandGeneral.IslandWalk.$route"
+        try {
+            return refreshMutex.withLock {
+                if (instance != _selectedInstance.value || source != sourceId.value) {
+                    return@withLock AzurPilotGateway.Reply.Offline.asFailure()
+                }
+                val saved = configEditor.saveBeforeAction(instance, source, path, draft)
+                if (instance != _selectedInstance.value || source != sourceId.value) {
+                    return@withLock AzurPilotGateway.Reply.Offline.asFailure()
+                }
+                if (!saved) {
+                    return@withLock Result.failure(IllegalStateException(configEditor.state.value.failed[path]))
+                }
+                val params = JSONObject().put("instance", instance).put("route", route)
+                when (val reply = gateway.call("islandWalk.play", params)) {
+                    is AzurPilotGateway.Reply.Ok -> {
+                        applyOverview(reply.obj)
+                        Result.success(Unit)
+                    }
+                    else -> reply.asFailure()
+                }
+            }
+        } finally {
+            _schedulerBusy.value = false
+        }
+    }
+
+    /**
      * 改开机自启设置；传 null 的字段不动
      *
      * Updates the auto-start settings; fields passed as null stay untouched.

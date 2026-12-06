@@ -219,6 +219,10 @@ fun TaskConfigPage(
     val schema by repository.schema.collectAsStateWithLifecycle()
     val editor by repository.configEditor.state.collectAsStateWithLifecycle()
     val selected by repository.selectedInstance.collectAsStateWithLifecycle()
+    val source by repository.sourceId.collectAsStateWithLifecycle()
+    val connected by repository.connected.collectAsStateWithLifecycle()
+    val schedulerBusy by repository.schedulerBusy.collectAsStateWithLifecycle()
+    val walkStartFailed = stringResource(R.string.ap_island_walk_start_failed)
     val scope = rememberCoroutineScope()
     // rememberSaveable：分屏 / 深色切换重建 Activity 后，搜索词不丢（运行连续性）
     var query by rememberSaveable { mutableStateOf("") }
@@ -429,6 +433,17 @@ fun TaskConfigPage(
                 contentType = "configField",
             ) { (argument, field) ->
                 val path = "$task.$group.$argument"
+                val instance = selected
+                val walkSource = source
+                val playWalk: ((String) -> Unit)? =
+                    if (task == "IslandGeneral" && group == "IslandWalk" && instance != null) {
+                        { draft ->
+                            scope.launch {
+                                repository.playIslandWalk(instance, walkSource, argument, draft)
+                                    .onFailure { repository.reportTransient(it.message ?: walkStartFailed) }
+                            }
+                        }
+                    } else null
                 ApFieldRow(
                     schema = data,
                     group = group,
@@ -460,6 +475,8 @@ fun TaskConfigPage(
                         } else {
                             null
                         },
+                    onPlayWalk = playWalk,
+                    playWalkEnabled = connected && !editor.loading && editor.instance == instance && !schedulerBusy,
                     onCheckScript =
                         if (field.mode == "restricted_lua") {
                             { script -> checkScript(repository, task, script) }

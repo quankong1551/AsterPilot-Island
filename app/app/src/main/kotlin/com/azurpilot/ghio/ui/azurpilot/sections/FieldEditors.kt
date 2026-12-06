@@ -178,6 +178,8 @@ private val DATETIME = Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}""")
  * @param onRetry 失败后重试提交 / retries the failed commit
  * @param onRunNow 「立刻运行」入口；仅调度时间参数提供 / the run-now entry, offered only for the scheduler-time
  *   argument
+ * @param onPlayWalk 播放弹窗当前编辑的走位规则 / plays the walk rule currently being edited in the dialog
+ * @param playWalkEnabled 走位播放按钮是否可操作 / whether the walk playback button is enabled
  * @param onCheckScript 受限 Lua 的预检入口 / the restricted-Lua precheck entry
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -193,6 +195,8 @@ fun ApFieldRow(
     onChange: (ApValue) -> Unit,
     onRetry: () -> Unit,
     onRunNow: (() -> Unit)? = null,
+    onPlayWalk: ((String) -> Unit)? = null,
+    playWalkEnabled: Boolean = true,
     onCheckScript: (suspend (String) -> String?)? = null,
 ) {
     val readOnly = field.readOnly
@@ -209,7 +213,7 @@ fun ApFieldRow(
     val isPureReadOnly = readOnly && !field.clearableStorage
     // textarea 保留紧凑的设置行，弹窗仍允许换行；代码编辑模式继续使用专用控件。
     val simpleEdit = (field.type == "input" || field.type == "datetime" ||
-        field.type == "textarea") && !isMultiline &&
+        field.type == "textarea") && (!isMultiline || onPlayWalk != null) &&
         field.option.isNullOrEmpty() &&
         !field.booleanish &&
         !readOnly
@@ -316,8 +320,25 @@ fun ApFieldRow(
                         field.type == "datetime" -> KeyboardType.Text
                         else -> KeyboardType.Text
                     },
-                    singleLine = field.type != "textarea",
-                    onRunNow = onRunNow,
+                    singleLine = field.type != "textarea" && onPlayWalk == null,
+                    onPlay = onPlayWalk?.let { play ->
+                        { raw ->
+                            val draft = prepareFieldValue(field, raw).payload as? String
+                            if (draft == null) false else {
+                                play(draft)
+                                true
+                            }
+                        }
+                    } ?: onRunNow?.let { run ->
+                        { _ ->
+                            run()
+                            true
+                        }
+                    },
+                    playDescription = if (onPlayWalk != null) {
+                        stringResource(R.string.ap_island_walk_play)
+                    } else null,
+                    playEnabled = onPlayWalk == null || playWalkEnabled,
                 )
 
             else ->

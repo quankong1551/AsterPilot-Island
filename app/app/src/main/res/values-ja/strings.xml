@@ -367,6 +367,8 @@
     <string name="ap_retry">再試行</string>
     <string name="ap_refresh">更新</string>
     <string name="ap_run_now">今すぐ実行</string>
+    <string name="ap_island_walk_play">移動を開始</string>
+    <string name="ap_island_walk_start_failed">移動を開始できませんでした</string>
     <string name="ap_waiting_data">読み込み中…</string>
     <string name="ap_connecting">AzurPilot に接続中…</string>
     <string name="ap_runtime_idle">実行環境が起動していません</string>
