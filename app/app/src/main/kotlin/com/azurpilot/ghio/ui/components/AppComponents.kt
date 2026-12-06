@@ -267,10 +267,11 @@ fun AppCheckboxPreference(
 
 /**
  * 常规字符串与数字设置：列表只占一行，编辑时使用与主设置相同的原生弹窗和文本框。
- * [singleLine] 为 false 时允许换行；[onRunNow] 提供调度快捷操作，执行后关闭弹窗。
+ * [singleLine] 为 false 时允许换行；[onPlay] 可读取草稿，返回 true 时关闭弹窗。
  *
  * Simple string/number preference edited in a themed dialog. Validation happens before dismissal.
- * [singleLine] controls multiline input; [onRunNow] adds a scheduling action and dismisses the dialog.
+ * [singleLine] controls multiline input; [onPlay] receives the draft and dismisses the dialog if
+ * the action is accepted.
  */
 @Composable
 fun AppEditablePreference(
@@ -284,7 +285,9 @@ fun AppEditablePreference(
     keyboardType: KeyboardType = KeyboardType.Text,
     icon: Any? = null,
     singleLine: Boolean = true,
-    onRunNow: (() -> Unit)? = null,
+    onPlay: ((String) -> Boolean)? = null,
+    playDescription: String? = null,
+    playEnabled: Boolean = true,
 ) {
     var editing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf(value) }
@@ -318,15 +321,17 @@ fun AppEditablePreference(
                     },
                     labelText = title,
                     leadingIcon = icon?.let { { AppPreferenceIcon(it) } },
-                    trailingIcon = onRunNow?.let { runNow ->
+                    trailingIcon = onPlay?.let { play ->
                         {
-                            IconButton(onClick = {
-                                runNow()
-                                editing = false
-                            }) {
+                            IconButton(
+                                enabled = playEnabled,
+                                onClick = {
+                                    if (play(draft)) editing = false else invalid = true
+                                },
+                            ) {
                                 Icon(
                                     imageVector = Icons.Filled.PlayArrow,
-                                    contentDescription = stringResource(R.string.ap_run_now),
+                                    contentDescription = playDescription ?: stringResource(R.string.ap_run_now),
                                 )
                             }
                         }

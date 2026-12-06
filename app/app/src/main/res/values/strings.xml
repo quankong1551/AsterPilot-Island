@@ -374,6 +374,8 @@
     <string name="ap_retry">重试</string>
     <string name="ap_refresh">刷新</string>
     <string name="ap_run_now">立即运行</string>
+    <string name="ap_island_walk_play">开始走位</string>
+    <string name="ap_island_walk_start_failed">无法开始走位</string>
     <string name="ap_waiting_data">正在读取…</string>
     <string name="ap_connecting">正在连接 AzurPilot…</string>
     <string name="ap_runtime_idle">运行环境未启动</string>

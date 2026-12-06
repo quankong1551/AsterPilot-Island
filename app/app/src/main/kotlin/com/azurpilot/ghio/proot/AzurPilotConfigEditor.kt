@@ -160,16 +160,37 @@ class AzurPilotConfigEditor(
      * [task]/[group]/[arg] concatenate into the gateway's `Task.Group.Argument` path.
      */
     fun update(task: String, group: String, arg: String, value: ApValue) {
-        val path = "$task.$group.$arg"
+        val instance = _state.value.instance ?: return
+        val source = gateway.sourceId.value
         scope.launch(AppDispatchers.IO) {
-            mutex.withLock {
-                overrides[path] = value
-                queue[path] = value
-            }
-            publish(_state.value.instance, _state.value.revision)
+            enqueue(instance, source, "$task.$group.$arg", value)
+        }
+    }
+
+    private suspend fun enqueue(instance: String, source: String, path: String, value: ApValue): Boolean =
+        mutex.withLock {
+            if (_state.value.instance != instance || gateway.sourceId.value != source) return@withLock false
+            overrides[path] = value
+            queue[path] = value
+            publish(instance, _state.value.revision)
             ensureWorker()
             signal.trySend(Unit)
+            true
         }
+
+    /**
+     * 等待服务端保存当前草稿；队列清空本身不能证明服务端接受了修改。
+     *
+     * Waits for the server to save the draft. A drained queue does not prove the edit was accepted.
+     */
+    suspend fun saveBeforeAction(instance: String, source: String, path: String, value: ApValue): Boolean {
+        suspend fun isSaved(): Boolean = mutex.withLock {
+            _state.value.instance == instance && gateway.sourceId.value == source && serverValueAt(path) == value
+        }
+        if (!settle()) return false
+        if (isSaved()) return true
+        if (!enqueue(instance, source, path, value)) return false
+        return settle() && isSaved()
     }
 
     /**
@@ -256,7 +277,10 @@ class AzurPilotConfigEditor(
                     serverValues = values
                     batch.keys.forEach { overrides.remove(it) }
                     // 成功要显式收尾：只靠 publish 里的减法清不掉这批键，"保存中"会一直挂着
-                    _state.value = _state.value.copy(saving = _state.value.saving - batch.keys)
+                    _state.value = _state.value.copy(
+                        saving = _state.value.saving - batch.keys,
+                        failed = _state.value.failed - batch.keys,
+                    )
                 }
                 publish(instance, reply.obj.optString("revision"))
                 markSaved(instance, batch.keys)
