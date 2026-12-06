@@ -2,7 +2,9 @@
 
 <img src="app/app/src/main/res/drawable-nodpi/azurpilot_android_logo.png" alt="AzurPilot for Android Logo" width="340">
 
-# AzurPilot for Android
+# AsterPilot Island
+
+继承 [AsterPilot](https://github.com/hong1hello/AsterPilot)，默认打包 [Beatrice-betty/AzurPilot 的 feat/migrate-lme-island 分支](https://github.com/Beatrice-betty/AzurPilot/tree/feat/migrate-lme-island)。 [本项目安装包](https://github.com/quankong1551/AsterPilot-Island/releases/latest)
 
 **无需电脑与常驻服务器 · 原生轻量化运行 · 后台虚拟屏无感挂机**
 

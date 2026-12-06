@@ -1,4 +1,4 @@
-name: AsterPilot for Android build
+name: AsterPilot Island Android build
 
 on:
   push:
@@ -14,7 +14,7 @@ on:
         required: false
         type: string
       azurpilot_branch:
-        description: Runtime source branch; blank uses master
+        description: Runtime source branch; blank uses feat/migrate-lme-island
         required: false
         type: string
       reuse_rootfs_run_id:
@@ -104,13 +104,13 @@ jobs:
           set -euo pipefail
           ref="${INPUT_REF:-}"
           # 源码仓库/分支可由 dispatch 覆盖，留空沿用本 fork 的隐私源
-          # （Beatrice-betty/AzurPilot@master）。热更源跟随同一个值，
+          # （Beatrice-betty/AzurPilot@feat/migrate-lme-island）。热更源跟随同一个值，
           # 所以裸构建不可能悄悄回到上游代码。
           # The source repository and branch can be overridden per dispatch; blanks keep this
-          # fork's runtime source (Beatrice-betty/AzurPilot@master). The device hot-update source
+          # fork's runtime source (Beatrice-betty/AzurPilot@feat/migrate-lme-island). The device hot-update source
           # follows the same value, so a plain build cannot silently pull upstream code.
           source_repo="${INPUT_REPO:-https://github.com/Beatrice-betty/AzurPilot.git}"
-          source_branch="${INPUT_BRANCH:-master}"
+          source_branch="${INPUT_BRANCH:-feat/migrate-lme-island}"
           # 只允许从本 fork 的隐私核心构建：官方 wess09/AzurPilot 含云端上传与遥测，
           # 任何情况下都不应进入 APK。dispatch 传入其他地址一律拒绝，且校验发生在
           # 任何网络访问（git ls-remote）之前。
@@ -750,8 +750,8 @@ jobs:
           PY
           gh release view asterpilot-android-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create asterpilot-android-latest --repo "$GITHUB_REPOSITORY" --draft \
-              --title 'AzurPilot for Android 自动构建' \
-              --notes '每 30 分钟检查 AzurPilot dev 更新；更新后按架构构建 rootfs 与两种签名 APK。'
+              --title 'AsterPilot Island Android' \
+              --notes 'Runtime 默认来自 Beatrice-betty/AzurPilot 的 feat/migrate-lme-island 分支。'
           assets=(latest.json rootfs-arm64-v8a.tar.xz rootfs-x86_64.tar.xz BUILD_MANIFEST-arm64-v8a.json BUILD_MANIFEST-x86_64.json)
           # 预构建前端资产与 ABI 无关，任取一份（arm64）。命名带上游提交，运行时
           # 旧热更服务按提交探测；新镜像已改用内置 Node.js 本地构建。旧 run 复用的产物里没有

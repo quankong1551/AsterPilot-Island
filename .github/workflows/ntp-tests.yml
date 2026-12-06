@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Beatrice-betty/AzurPilot
-          ref: master
+          ref: feat/migrate-lme-island
           path: upstream-core
           sparse-checkout: module/config
       - name: Test NTP against privacy core
