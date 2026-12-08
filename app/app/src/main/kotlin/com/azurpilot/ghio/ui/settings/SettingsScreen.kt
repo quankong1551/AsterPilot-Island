@@ -1575,7 +1575,7 @@ fun RuntimeSettingsPage(
             TextButton(
                 onClick = {
                     repoDraft = "https://github.com/Beatrice-betty/AzurPilot"
-                    branchDraft = "master"
+                    branchDraft = "dev"
                 },
             ) {
                 Text(stringResource(R.string.settings_source_repo_preset_zurpilot))

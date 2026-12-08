@@ -28,7 +28,7 @@ private val SHIPPED_ABIS = listOf("arm64-v8a", "x86_64")
  *
  * The package every build sits under; a profile only appends to it, it never replaces it.
  */
-private const val BASE_APPLICATION_ID = "com.asterpilot.ghio"
+private const val BASE_APPLICATION_ID = "com.asterpilot.ghio.island"
 
 /**
  * profile 的 app.id 会成为包名段，因此必须满足包名规则而不能是任意文本

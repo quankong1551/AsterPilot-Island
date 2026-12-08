@@ -1,4 +1,4 @@
-name: AsterPilot for Android build
+name: AsterPilot Island Android build
 
 on:
   push:
@@ -14,7 +14,7 @@ on:
         required: false
         type: string
       azurpilot_branch:
-        description: Runtime source branch; blank uses master
+        description: Runtime source branch; blank uses dev
         required: false
         type: string
       reuse_rootfs_run_id:
@@ -41,9 +41,9 @@ on:
           - macos-26
           - macos-15
       abis:
-        description: Architectures to build; arm64-v8a halves build time and artifact size
+        description: Architectures to build; K1-3 uses arm64-v8a
         required: false
-        default: both
+        default: arm64-v8a
         type: choice
         options:
           - both
@@ -104,13 +104,13 @@ jobs:
           set -euo pipefail
           ref="${INPUT_REF:-}"
           # 源码仓库/分支可由 dispatch 覆盖，留空沿用本 fork 的隐私源
-          # （Beatrice-betty/AzurPilot@master）。热更源跟随同一个值，
+          # （Beatrice-betty/AzurPilot@dev）。热更源跟随同一个值，
           # 所以裸构建不可能悄悄回到上游代码。
           # The source repository and branch can be overridden per dispatch; blanks keep this
-          # fork's runtime source (Beatrice-betty/AzurPilot@master). The device hot-update source
+          # fork's runtime source (Beatrice-betty/AzurPilot@dev). The device hot-update source
           # follows the same value, so a plain build cannot silently pull upstream code.
           source_repo="${INPUT_REPO:-https://github.com/Beatrice-betty/AzurPilot.git}"
-          source_branch="${INPUT_BRANCH:-master}"
+          source_branch="${INPUT_BRANCH:-dev}"
           # 只允许从本 fork 的隐私核心构建：官方 wess09/AzurPilot 含云端上传与遥测，
           # 任何情况下都不应进入 APK。dispatch 传入其他地址一律拒绝，且校验发生在
           # 任何网络访问（git ls-remote）之前。
@@ -239,13 +239,12 @@ jobs:
           echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
           echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
           echo "app_commit=$app_commit" >> "$GITHUB_OUTPUT"
-          # ABI 选择：默认两架构；只测真机时只建 arm64，构建时间与产物体积都省一半。
+          # 云机默认使用 arm64；需要模拟器版本时仍可同时构建两个架构。
           # 矩阵与 apk 作业的循环共用这一处输出，避免两处各写一份架构列表而走偏。
           #
-          # ABI selection: both by default; an arm64-only run halves build time and artifact
-          # size for real-device testing. The matrix and the apk loops share this single
-          # output so the two never drift apart.
-          case "${INPUT_ABIS:-both}" in
+          # The cloud phone uses arm64 by default. The matrix and APK packaging share this
+          # selection; an explicit two-ABI build is still available for emulators.
+          case "${INPUT_ABIS:-arm64-v8a}" in
             arm64-v8a)
               api_matrix='[{"abi":"arm64-v8a","runner":"ubuntu-24.04-arm"}]'
               abi_list='arm64-v8a'
@@ -379,12 +378,14 @@ jobs:
       # 缓存一层：命中时不再依赖上游实时可用；哈希校验在脚本内，缓存投毒拦不住。
       # restore-keys 允许脚本小改后复用未变包；key 随脚本哈希变化触发重下。
       - uses: actions/cache@v4
+        if: ${{ contains(needs.resolve.outputs.abi_list, 'x86_64') }}
         with:
           path: /tmp/fetch-proot-libs-x86_64
           key: proot-debs-x86_64-${{ hashFiles('app/scripts/fetch-proot-libs.sh') }}
           restore-keys: |
             proot-debs-x86_64-
       - name: Fetch proot native libs for x86_64
+        if: ${{ contains(needs.resolve.outputs.abi_list, 'x86_64') }}
         run: bash app/scripts/fetch-proot-libs.sh
       - name: Prepare signing key
         # 只要签名密钥齐备就必须落盘：apk 作业是按 signing_ready 决定要不要打 release 包的，
@@ -504,16 +505,18 @@ jobs:
             rm app/src/main/assets/rootfs/rootfs.tar.xz app/src/main/assets/rootfs/BUILD_MANIFEST
           done
 
-          # ② 通用轻量包（更新通道）：双 ABI 的 proot 库、不内置 rootfs。
-          # 第二次不带 clean：assets 变了 Gradle 自己会重跑 merge/package，
-          # 把 Kotlin/KSP/CMake 全部重编一遍纯属白烧
-          ./gradlew "$build_variant" -Pazurpilot.slimApk=true "${gradle_args[@]}"
-          cp "app/build/outputs/apk/$variant/"*.apk ../dist/azurpilot-update.apk
-          # ③ 按架构轻量包：模拟器安装通用包时可能优先选择 ARM 转译。
+          # ② 按架构生成轻量包。只构建一个 ABI 时，通用下载入口使用同一个签名包。
+          # Build per-ABI updates first. With one ABI, the generic URL reuses that signed APK.
           for abi in ${ABI_LIST:-arm64-v8a x86_64}; do
             ./gradlew "$build_variant" -Pazurpilot.slimApk=true -Pazurpilot.releaseAbi="$abi" "${gradle_args[@]}"
             cp "app/build/outputs/apk/$variant/"*.apk "../dist/azurpilot-update-$abi.apk"
           done
+          if [[ "$ABI_LIST" == arm64-v8a ]]; then
+            cp ../dist/azurpilot-update-arm64-v8a.apk ../dist/azurpilot-update.apk
+          else
+            ./gradlew "$build_variant" -Pazurpilot.slimApk=true "${gradle_args[@]}"
+            cp "app/build/outputs/apk/$variant/"*.apk ../dist/azurpilot-update.apk
+          fi
           # 模型和厂商运行库增大轻量包；直接检查 tarball 条目，防止误发布完整 rootfs。
           python3 scripts/verify_ocr_assets.py ../dist/*.apk
           python3 - <<'PY'
@@ -585,7 +588,7 @@ jobs:
 
   publish:
     needs: [resolve, build, apk]
-    if: ${{ always() && needs.resolve.outputs.should_build == 'true' && needs.resolve.outputs.publish == 'true' && needs.resolve.outputs.abi_list == 'arm64-v8a x86_64' && (needs.build.result == 'success' || inputs.reuse_rootfs_run_id != '') && needs.apk.result == 'success' }}
+    if: ${{ always() && needs.resolve.outputs.should_build == 'true' && needs.resolve.outputs.publish == 'true' && (needs.build.result == 'success' || inputs.reuse_rootfs_run_id != '') && needs.apk.result == 'success' }}
     runs-on: ubuntu-24.04
     concurrency:
       group: cnb-release-publish
@@ -607,6 +610,7 @@ jobs:
           run-id: ${{ inputs.reuse_rootfs_run_id || github.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/download-artifact@v4
+        if: ${{ contains(needs.resolve.outputs.abi_list, 'x86_64') }}
         with:
           name: rootfs-x86_64
           path: .tmp/publish-rootfs/x86_64
@@ -614,6 +618,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish in-app update channel
         env:
+          ABI_LIST: ${{ needs.resolve.outputs.abi_list }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AP_REF: ${{ needs.resolve.outputs.ref }}
           HOST_SHA: ${{ github.sha }}
@@ -750,9 +755,12 @@ jobs:
           PY
           gh release view asterpilot-android-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create asterpilot-android-latest --repo "$GITHUB_REPOSITORY" --draft \
-              --title 'AzurPilot for Android 自动构建' \
-              --notes '每 30 分钟检查 AzurPilot dev 更新；更新后按架构构建 rootfs 与两种签名 APK。'
-          assets=(latest.json rootfs-arm64-v8a.tar.xz rootfs-x86_64.tar.xz BUILD_MANIFEST-arm64-v8a.json BUILD_MANIFEST-x86_64.json)
+              --title 'AsterPilot Island Android' \
+              --notes 'Runtime 默认来自 Beatrice-betty/AzurPilot 的 dev 分支。'
+          assets=(latest.json)
+          for abi in $ABI_LIST; do
+            assets+=("rootfs-$abi.tar.xz" "BUILD_MANIFEST-$abi.json")
+          done
           # 预构建前端资产与 ABI 无关，任取一份（arm64）。命名带上游提交，运行时
           # 旧热更服务按提交探测；新镜像已改用内置 Node.js 本地构建。旧 run 复用的产物里没有
           # 该资产时跳过上传，热更探测会视作暂不可更新，不影响发布其余资产。
@@ -766,8 +774,10 @@ jobs:
             echo "skip frontend dist asset: $ftar not present in artifact"
           fi
           if [[ "$SIGNING_READY" == true && "$APK_BUILT" == true ]]; then
-            assets+=("$asset" "AsterPilot-Android-${VERSION_NAME}-arm64-v8a-full.apk" "AsterPilot-Android-${VERSION_NAME}-x86_64-full.apk")
-            assets+=("AsterPilot-Android-${VERSION_NAME}-arm64-v8a-update.apk" "AsterPilot-Android-${VERSION_NAME}-x86_64-update.apk")
+            assets+=("$asset")
+            for abi in $ABI_LIST; do
+              assets+=("AsterPilot-Android-${VERSION_NAME}-$abi-full.apk" "AsterPilot-Android-${VERSION_NAME}-$abi-update.apk")
+            done
           fi
           sha256sum "${assets[@]}" > SHA256SUMS
           assets+=(SHA256SUMS)

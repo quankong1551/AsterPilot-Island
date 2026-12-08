@@ -29,14 +29,15 @@ WORK_DIR="${WORK_DIR:-$REPO_ROOT/.tmp/azurpilot-build}"
 ROOTFS_DIR="$WORK_DIR/rootfs"
 DIST_DIR="${DIST_DIR:-$REPO_ROOT/dist}"
 SOURCE_REPO="${AZURPILOT_REPO:-https://github.com/Beatrice-betty/AzurPilot.git}"
-SOURCE_BRANCH="${AZURPILOT_BRANCH:-master}"
+SOURCE_BRANCH="${AZURPILOT_BRANCH:-dev}"
 # 设备端热更只认这个地址，不再把官方源换成 CNB；缺省与构建来源一致。
 # The device hot-update reads only this address; the official-to-CNB rewrite is gone,
 # and it defaults to the build source when unset.
 SOURCE_UPDATE_REPO="${AZURPILOT_UPDATE_REPO:-$SOURCE_REPO}"
 NODE_VERSION=24.21.0
-# 上游源码固定到具体提交，保证产物可复现；CI 会用 AZURPILOT_REF 覆盖为最新解析结果。
-SOURCE_REF="${AZURPILOT_REF:-1841cb1941751a81ab70668b4d2383c369c4506e}"
+# 本地构建固定到 dev 的已知提交以保证可复现；CI 传入解析出的分支头。
+# Local builds pin a known dev commit for reproducibility; CI passes the resolved branch head.
+SOURCE_REF="${AZURPILOT_REF:-e1dc46ecdee9d75388a1cd9e334b4488696ed5a2}"
 TARGET_ABI="${AZURPILOT_ABI:-arm64-v8a}"
 ROOTFS_EXECUTOR="${ROOTFS_EXECUTOR:-chroot}"
 case "$ROOTFS_EXECUTOR" in

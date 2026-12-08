@@ -19,7 +19,7 @@ package com.azurpilot.ghio.update
 internal object ReleaseUrls {
     // 指向 AsterPilot 自己的 Release：应用内更新通道（APK 与 rootfs）都读它。
     // Points at this fork's release; both the APK and rootfs update channels read it.
-    const val BASE = "https://github.com/hong1hello/AsterPilot/releases/download/asterpilot-android-latest/"
+    const val BASE = "https://github.com/quankong1551/AsterPilot-Island/releases/download/asterpilot-android-latest/"
     const val INDEX = "${BASE}latest.json"
 
     /** CNB 国内源，与 GitHub 共用固定 tag 和附件名称。 / CNB source sharing GitHub's fixed tag and asset names. */
@@ -27,7 +27,7 @@ internal object ReleaseUrls {
     // isReleaseUrl() 与设置里的 cnb 选项仍然可用。
     // This fork has no cnb.cool mirror, so the CNB source degrades to the same URL;
     // the constant stays so isReleaseUrl() and the cnb setting keep working.
-    const val CNB_BASE = "https://github.com/hong1hello/AsterPilot/releases/download/asterpilot-android-latest/"
+    const val CNB_BASE = BASE
 
     /** 设置存储值：CNB 国内源。 / Settings value for the domestic CNB source. */
     const val CNB = "cnb"
