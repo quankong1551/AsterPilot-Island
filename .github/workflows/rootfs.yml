@@ -18,11 +18,11 @@ on:
         required: false
         type: string
       reuse_rootfs_run_id:
-        description: Existing successful rootfs run ID (matrix runs only); blank rebuilds everything
+        description: Successful rootfs run ID for the selected Runtime commit; blank builds a new rootfs
         required: false
         type: string
       publish_update:
-        description: Publish APK to the in-app dev update channel
+        description: Publish Runtime and any newly built APKs to the in-app update channel
         required: false
         default: false
         type: boolean
@@ -41,7 +41,7 @@ on:
           - macos-26
           - macos-15
       abis:
-        description: Architectures to build; K1-3 uses arm64-v8a
+        description: Architectures for builds with an APK; Runtime-only builds use arm64-v8a
         required: false
         default: arm64-v8a
         type: choice
@@ -154,12 +154,6 @@ jobs:
           signing_ready=false
           if [[ -n "$SIGNING_KEY" && -n "$SIGNING_PASSWORD" && -n "$SIGNING_ALIAS" && -n "$SIGNING_KEY_PASSWORD" ]]; then
             signing_ready=true
-          elif [[ "$publish" == true ]]; then
-            # fork 上没有签名密钥时不再整轮失败：降级为只出 debug 包、不发布。
-            # A fork without signing secrets degrades to a debug-only build instead of
-            # failing the whole run; nothing is published in that case.
-            echo '::warning::Release signing secrets are incomplete; building debug APKs without publishing.'
-            publish=false
           fi
           # 上游不变时，推送仍可能改动 Android 或运行时产物输入；启动耗时任务前须与上次发布比较。
           should_build=true
@@ -170,6 +164,7 @@ jobs:
           previous_version_code=''
           previous_version_name=''
           previous_host_commit=''
+          previous_apk_url=''
           app_commit=''
           if gh release view asterpilot-android-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release download asterpilot-android-latest --repo "$GITHUB_REPOSITORY" \
@@ -179,16 +174,20 @@ jobs:
             previous_version_code="$(jq -r '.versionCode // empty' .tmp/previous-release/latest.json)"
             previous_version_name="$(jq -r '.versionName // empty' .tmp/previous-release/latest.json)"
             previous_host_commit="$(jq -r '.androidHostCommit // empty' .tmp/previous-release/latest.json)"
+            previous_apk_url="$(jq -r '.apkUrl // empty' .tmp/previous-release/latest.json)"
           fi
-          # 运行时变更也需重建完整 APK；只有 Android 工程变更才前进应用包版本。
+          # APK 也打包 Android overlay；进程兼容层仅进入 rootfs。
+          # The APK also bundles the Android overlays, except the rootfs-only process shim.
           version_code="$(git log -1 --format=%ct HEAD)"
           version_count="$(git rev-list --count HEAD)"
           version_name="0.1.$(( version_count > 1 ? version_count - 1 : 0 ))"
-          if [[ "$previous_version_code" =~ ^[0-9]+$ && "$previous_version_name" =~ ^0\.1\.([0-9]+)$ &&
+          if [[ -n "$previous_apk_url" && "$previous_version_code" =~ ^[0-9]+$ &&
+                "$previous_version_name" =~ ^0\.1\.([0-9]+)$ &&
                 "$app_commit" =~ ^[0-9a-f]{40}$ ]] &&
               git cat-file -e "${app_commit}^{commit}" 2>/dev/null &&
               git merge-base --is-ancestor "$app_commit" HEAD; then
-            if git diff --quiet "$app_commit" HEAD -- app; then
+            if git diff --quiet "$app_commit" HEAD -- app rootfs/overlays \
+                ':(exclude)rootfs/overlays/android_process_compat.py'; then
               app_inputs_changed=false
               version_code="$previous_version_code"
               version_name="$previous_version_name"
@@ -212,8 +211,19 @@ jobs:
               artifact_inputs_changed=false
             fi
           fi
-          if [[ "$INPUT_FORCE" != true && "$previous_ap_commit" == "$ref" && "$artifact_inputs_changed" == false ]]; then
+          if [[ "$INPUT_FORCE" != true && "$previous_ap_commit" == "$ref" &&
+                "$artifact_inputs_changed" == false && "$app_inputs_changed" == false ]]; then
             should_build=false
+          fi
+          build_apk=false
+          if [[ "$should_build" == true && "$app_inputs_changed" == true ]]; then
+            build_apk=true
+            if [[ "$publish" == true && "$signing_ready" != true ]]; then
+              # 需要新 APK 时才依赖签名密钥，避免发布无法覆盖安装的调试包。
+              # Require signing when publishing a new APK so it can upgrade existing installs.
+              echo '::warning::Release signing secrets are incomplete; building debug APKs without publishing.'
+              publish=false
+            fi
           fi
           echo "Upstream dev: $ref; published: ${previous_ap_commit:-none}; artifact inputs changed: $artifact_inputs_changed; APK inputs changed: $app_inputs_changed; build: $should_build"
           {
@@ -223,7 +233,9 @@ jobs:
             echo "- Published commit: \`${previous_ap_commit:-none}\`"
             echo "- Artifact inputs changed: **$artifact_inputs_changed**"
             echo "- APK inputs changed: **$app_inputs_changed**"
-            echo "- Build rootfs and APKs: **$should_build**"
+            echo "- Build rootfs: **$should_build**"
+            echo "- Build APKs: **$build_apk**"
+            echo "- Publish: **$publish**"
             echo "- APK version: \`$version_name ($version_code)\`"
           } >> "$GITHUB_STEP_SUMMARY"
           (( version_code > 0 && version_code <= 2147483647 )) || { echo 'Invalid APK version code' >&2; exit 1; }
@@ -235,16 +247,15 @@ jobs:
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "signing_ready=$signing_ready" >> "$GITHUB_OUTPUT"
           echo "should_build=$should_build" >> "$GITHUB_OUTPUT"
-          echo "build_apk=$should_build" >> "$GITHUB_OUTPUT"
+          echo "build_apk=$build_apk" >> "$GITHUB_OUTPUT"
           echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
           echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
           echo "app_commit=$app_commit" >> "$GITHUB_OUTPUT"
-          # 云机默认使用 arm64；需要模拟器版本时仍可同时构建两个架构。
-          # 矩阵与 apk 作业的循环共用这一处输出，避免两处各写一份架构列表而走偏。
-          #
-          # The cloud phone uses arm64 by default. The matrix and APK packaging share this
-          # selection; an explicit two-ABI build is still available for emulators.
-          case "${INPUT_ABIS:-arm64-v8a}" in
+          # Runtime 单独发布只更新 ARM64；构建 APK 时仍可为模拟器选择双架构。
+          # Runtime-only releases update ARM64. APK builds can still select both ABIs.
+          selected_abis="${INPUT_ABIS:-arm64-v8a}"
+          if [[ "$build_apk" == false ]]; then selected_abis=arm64-v8a; fi
+          case "$selected_abis" in
             arm64-v8a)
               api_matrix='[{"abi":"arm64-v8a","runner":"ubuntu-24.04-arm"}]'
               abi_list='arm64-v8a'
@@ -588,7 +599,12 @@ jobs:
 
   publish:
     needs: [resolve, build, apk]
-    if: ${{ always() && needs.resolve.outputs.should_build == 'true' && needs.resolve.outputs.publish == 'true' && (needs.build.result == 'success' || inputs.reuse_rootfs_run_id != '') && needs.apk.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && needs.resolve.result == 'success' &&
+          needs.resolve.outputs.should_build == 'true' && needs.resolve.outputs.publish == 'true' &&
+          (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.reuse_rootfs_run_id != '')) &&
+          ((needs.resolve.outputs.build_apk == 'true' && needs.apk.result == 'success') ||
+           (needs.resolve.outputs.build_apk == 'false' && needs.apk.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     concurrency:
       group: cnb-release-publish
@@ -622,13 +638,30 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AP_REF: ${{ needs.resolve.outputs.ref }}
           HOST_SHA: ${{ github.sha }}
-          VERSION_CODE: ${{ needs.apk.outputs.version_code }}
-          VERSION_NAME: ${{ needs.apk.outputs.version_name }}
+          VERSION_CODE: ${{ needs.apk.outputs.version_code || needs.resolve.outputs.version_code }}
+          VERSION_NAME: ${{ needs.apk.outputs.version_name || needs.resolve.outputs.version_name }}
           SIGNING_READY: ${{ needs.resolve.outputs.signing_ready }}
           APK_BUILT: ${{ needs.apk.result == 'success' }}
           APP_COMMIT: ${{ needs.resolve.outputs.app_commit }}
         run: |
           set -euo pipefail
+          if ! gh release download asterpilot-android-latest --repo "$GITHUB_REPOSITORY" \
+              --pattern latest.json --dir .; then
+            if [[ "$APK_BUILT" != true ]]; then
+              echo '::error::Cannot load the published APK metadata for a Runtime-only release.'
+              exit 1
+            fi
+            echo '{}' > latest.json
+          fi
+          if [[ "$APK_BUILT" != true ]]; then
+            jq -e --arg commit "$APP_COMMIT" --arg name "$VERSION_NAME" --arg code "$VERSION_CODE" '
+              .appCommit == $commit and .versionName == $name and (.versionCode | tostring) == $code
+                and ((.apkUrl // "") | length > 0)
+            ' latest.json >/dev/null || {
+              echo '::error::Published APK metadata changed after resolving this Runtime build.'
+              exit 1
+            }
+          fi
           export RUNTIME_JSON_ARM64_V8A='' RUNTIME_JSON_X86_64=''
           export FULL_JSON_ARM64_V8A='' FULL_JSON_X86_64=''
           export UPDATE_JSON_ARM64_V8A='' UPDATE_JSON_X86_64=''
@@ -649,6 +682,12 @@ jobs:
             key="$(echo "$abi" | tr 'a-z-' 'A-Z_')"
             cp ".tmp/publish-rootfs/$abi/rootfs.tar.xz" "rootfs-$abi.tar.xz"
             cp ".tmp/publish-rootfs/$abi/BUILD_MANIFEST" "BUILD_MANIFEST-$abi.json"
+            jq -e --arg abi "$abi" --arg ref "$AP_REF" '
+              .rootfs_arch == $abi and .azurpilot_commit == $ref
+            ' "BUILD_MANIFEST-$abi.json" >/dev/null || {
+              echo "::error::The $abi rootfs does not match the selected Runtime commit $AP_REF."
+              exit 1
+            }
             rsha="$(sha256sum "rootfs-$abi.tar.xz" | awk '{print $1}')"
             rsize="$(stat -c %s "rootfs-$abi.tar.xz")"
             rversion="$(jq -r '.rootfs_version' ".tmp/publish-rootfs/$abi/BUILD_MANIFEST")"
@@ -685,10 +724,6 @@ jobs:
             source_asset="source-${AP_REF}.tar.xz"
             cp ".tmp/publish-rootfs/arm64-v8a/$source_asset" ./
           fi
-          if ! gh release download asterpilot-android-latest --repo "$GITHUB_REPOSITORY" \
-              --pattern latest.json --dir . >/dev/null 2>&1; then
-            echo '{}' > latest.json
-          fi
           python3 - <<'PY'
           import hashlib, json, os
 
@@ -705,7 +740,12 @@ jobs:
               if entry is not None:
                   runtimes[abi] = entry
           if runtimes:
-              manifest['runtimes'] = runtimes
+              # 单独更新 ARM64 Runtime 时保留其他 ABI 的现有条目。
+              # Keep existing entries for other ABIs in an ARM64-only Runtime update.
+              if os.environ['APK_BUILT'] == 'true':
+                  manifest['runtimes'] = runtimes
+              else:
+                  manifest['runtimes'] = {**(manifest.get('runtimes') or {}), **runtimes}
               arm64 = runtimes.get('arm64-v8a')
               if arm64:
                   # 旧版 App 的扁平字段继续指向 arm64
@@ -713,9 +753,6 @@ jobs:
                   manifest['rootfsUrl'] = arm64['url']
                   manifest['rootfsSha256'] = arm64['sha256']
                   manifest['rootfsSize'] = arm64['size']
-          manifest['azurpilotCommit'] = os.environ['AP_REF']
-          manifest['androidHostCommit'] = os.environ['HOST_SHA']
-
           source_name = f"source-{os.environ['AP_REF']}.tar.xz"
           if os.path.isfile(source_name):
               with open(source_name, 'rb') as handle:
@@ -725,6 +762,11 @@ jobs:
                   f"/releases/download/asterpilot-android-latest/{source_name}")
               manifest['sourceSha256'] = source_digest
               manifest['sourceSize'] = os.path.getsize(source_name)
+          elif manifest.get('azurpilotCommit') != os.environ['AP_REF']:
+              for key in ('sourceUrl', 'sourceSha256', 'sourceSize'):
+                  manifest.pop(key, None)
+          manifest['azurpilotCommit'] = os.environ['AP_REF']
+          manifest['androidHostCommit'] = os.environ['HOST_SHA']
 
           apk = env_json('APK_JSON')
           if apk is not None:
@@ -757,7 +799,7 @@ jobs:
             gh release create asterpilot-android-latest --repo "$GITHUB_REPOSITORY" --draft \
               --title 'AsterPilot Island Android' \
               --notes 'Runtime 默认来自 Beatrice-betty/AzurPilot 的 dev 分支。'
-          assets=(latest.json)
+          assets=()
           for abi in $ABI_LIST; do
             assets+=("rootfs-$abi.tar.xz" "BUILD_MANIFEST-$abi.json")
           done
@@ -779,15 +821,27 @@ jobs:
               assets+=("AsterPilot-Android-${VERSION_NAME}-$abi-full.apk" "AsterPilot-Android-${VERSION_NAME}-$abi-update.apk")
             done
           fi
-          sha256sum "${assets[@]}" > SHA256SUMS
+          sha256sum "${assets[@]}" latest.json > SHA256SUMS
+          if [[ "$APK_BUILT" != true ]]; then
+            # 续用清单内的已发布校验值，避免重新下载数 GB 的 APK。
+            # Keep published checksums without downloading gigabytes of APKs again.
+            jq -r '
+              [{url: .apkUrl, sha256: .apkSha256}, (.fullApks // {} | .[]),
+                (.updateApks // {} | .[]), (.runtimes // {} | del(."arm64-v8a") | .[])]
+              | map(select(.url and .sha256) | "\(.sha256)  \(.url | split("/")[-1])")
+              | unique[]
+            ' latest.json >> SHA256SUMS
+          fi
           assets+=(SHA256SUMS)
           gh release upload asterpilot-android-latest "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload asterpilot-android-latest latest.json --clobber --repo "$GITHUB_REPOSITORY"
           gh release edit asterpilot-android-latest --repo "$GITHUB_REPOSITORY" --draft=false --latest
       - name: Prune stale release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION_NAME: ${{ needs.apk.outputs.version_name }}
           AP_REF: ${{ needs.resolve.outputs.ref }}
+          APK_BUILT: ${{ needs.apk.result == 'success' }}
         run: |
           set -euo pipefail
           # 滚动 release 的 APK / frontend 资产名带版本号或上游提交，--clobber 只覆盖
@@ -832,7 +886,7 @@ jobs:
               AsterPilot-Android-*.apk)
                 v="${name#AsterPilot-Android-}"
                 v="${v%%-*}"
-                if [[ "$v" =~ ^[0-9][0-9.]*$ ]] && ! grep -Fxq -- "$v" <<<"$versions"; then
+                if [[ "$APK_BUILT" == true && "$v" =~ ^[0-9][0-9.]*$ ]] && ! grep -Fxq -- "$v" <<<"$versions"; then
                   delete=true
                 fi
                 ;;
@@ -846,7 +900,7 @@ jobs:
             fi
           done
       - name: Mirror verified GitHub artifacts to CNB Releases
-        if: ${{ needs.resolve.outputs.signing_ready == 'true' && needs.resolve.outputs.cnb_ready == 'true' }}
+        if: ${{ needs.apk.result == 'success' && needs.resolve.outputs.signing_ready == 'true' && needs.resolve.outputs.cnb_ready == 'true' }}
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
           HOST_SHA: ${{ github.sha }}

@@ -30,13 +30,13 @@
 2. GitHub CI 与本地构建按 `1.3.<X>` 计算候选 `versionName`，其中
    `X = max(提交计数 − 303, 0)`；第 303 个提交为 `1.3.0`。候选 `versionCode` 是 HEAD 提交时间戳。
    CNB 直接分发 GitHub 产物，保留同一套版本名与版本号。
-3. 若 `appCommit` 可达且为本仓祖先，并且 `git diff --quiet "$app_commit" HEAD -- app` 成功，则 Android 工程输入未变：沿用已发布的 app 版本号，并可仅更新 Runtime。
-4. 若 `app/` 有变更且已有可用的上次版本，则 `versionCode = max(旧值 + 1, HEAD 时间戳)`，
+3. 若已有已发布的 APK，且 `appCommit` 是 HEAD 的祖先，CI 比较 `app/` 和 APK 内置的 Android overlay。宿主输入未变时，沿用已发布的 APK 和版本号，只构建 ARM64 Runtime。
+4. 若 Android 宿主有变更且已有可用的上次版本，则 `versionCode = max(旧值 + 1, HEAD 时间戳)`，
    `versionName` 采用第 2 步的候选值，`appCommit` 更新为当前提交。上次版本可来自 `1.1.*`、`1.2.*`
    或 `1.3.*`，升级到新版本线时仍保持 `versionCode` 递增。
 5. 没有可比较的已发布版本时，使用第 2 步的候选值并记录当前提交。
 
-构建是否执行是另一项判断：CI 对 `app`、`rootfs` 和 `.github/workflows/rootfs.yml` 相对 `androidHostCommit` 的变化，以及上游 AzurPilot 提交进行比较。不要把“未变更 app 版本”解释为“不需要重建 Runtime 或 APK”。
+CI 比较上游 AzurPilot 提交，以及 `app`、`rootfs` 和 `.github/workflows/rootfs.yml` 相对 `androidHostCommit` 的变化，决定是否构建 Runtime。单独发布 Runtime 时，CI 更新 rootfs、热更源码包及其清单字段，保留现有 APK 附件和更新信息。
 
 > 本地构建的 `versionCode` 取 HEAD 时间戳，可能与 CI 的已发布版本号交错。adb 安装 CI 包遇 `INSTALL_FAILED_VERSION_DOWNGRADE` 时加 `-d`。
 
@@ -108,14 +108,14 @@ universal update APK.
 2. GitHub CI and local builds calculate a candidate `versionName` as `1.3.<X>`, where
    `X = max(commit count − 303, 0)`; commit 303 is `1.3.0`. The candidate `versionCode` is the
    HEAD commit timestamp. CNB distributes the GitHub artifacts with the same version name and code.
-3. If `appCommit` is reachable, is an ancestor of HEAD, and `git diff --quiet "$app_commit" HEAD -- app` succeeds, Android-project inputs are unchanged: retain the published app version and optionally publish a Runtime-only update.
-4. If `app/` changed and a comparable previous version exists, set
+3. If an APK has been published and `appCommit` is an ancestor of HEAD, CI compares `app/` and the Android overlays bundled in the APK. When these inputs are unchanged, CI keeps the published APK and version and builds only the ARM64 Runtime.
+4. If Android host inputs changed and a comparable previous version exists, set
    `versionCode = max(previous + 1, HEAD timestamp)`, use the candidate `versionName` from step 2,
    and update `appCommit` to the current commit. Previous versions may belong to `1.1.*`, `1.2.*`,
    or `1.3.*`; moving to the new series still increases `versionCode`.
 5. Without a comparable published version, use the candidate values from step 2 and record the current commit.
 
-Whether a build runs is a separate decision. CI compares `app`, `rootfs`, and `.github/workflows/rootfs.yml` against `androidHostCommit`, as well as the upstream AzurPilot commit. Do not interpret an unchanged app version as proof that no Runtime or APK rebuild is needed.
+To decide whether to build a Runtime, CI checks the upstream AzurPilot commit and compares `app`, `rootfs`, and `.github/workflows/rootfs.yml` against `androidHostCommit`. A Runtime-only release updates the rootfs, hot-update source archive, and corresponding manifest fields while retaining the published APK assets and metadata.
 
 > Local builds derive `versionCode` from the HEAD timestamp, which can interleave with CI-published version codes. Add `-d` to `adb install` when you hit `INSTALL_FAILED_VERSION_DOWNGRADE`.
 
